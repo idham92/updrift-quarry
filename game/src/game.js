@@ -227,6 +227,8 @@ export function createGame(random, audio) {
   function sampleAt(cx, cy) {
     if (run.mode !== MODE_PLAY || !player.reaches(cx, cy)) return false;
     const id = world.get(cx, cy);
+    // Sampling empty air is not a mistake worth a message: a middle click on nothing does nothing.
+    if (id === AIR) return false;
     const slot = HOTBAR.indexOf(id);
     if (slot === -1) {
       say(`${BLOCKS[id] ? BLOCKS[id].name : 'That'} is not in the hotbar`, 1.4);
@@ -271,7 +273,9 @@ export function createGame(random, audio) {
    * to the last ledge it stood on (or, if that ledge is gone, to the surface above the spawn).
    */
   function hurt(cause) {
-    if (run.invuln > 0 || run.mode !== MODE_PLAY) return;
+    // The turn throws every loose block at once, so the tide's own grace window protects the digger
+    // as well as the hurt cooldown; without it a spike carried into the body could cost a heart.
+    if (run.invuln > 0 || tide.safe() || run.mode !== MODE_PLAY) return;
     run.hearts -= 1;
     run.invuln = HURT_SECONDS;
     run.hurtFlash = 1;

@@ -157,12 +157,20 @@ const script = String.raw`
   g.reset();
   const stone = find(2);
   reachFrom(stone);
+  // Open the cell first: placeAt only fills air, so a test against solid stone would only prove
+  // the refusal path.
+  g.digAt(stone.x, stone.y);
   g.run.slot = 1; // stone
+  const stoneBefore = g.run.carried[2] || 0;
   const placedOk = g.placeAt(stone.x, stone.y);
   check('placing a block works', placedOk && w.get(stone.x, stone.y) === 2, 'cell now ' + w.get(stone.x, stone.y));
-  const insideBlocked = g.placeAt(Math.floor(g.player.body.x), Math.floor(g.player.body.y));
+  // An air cell overlapping the body, not whatever happened to be under it: placement must refuse.
+  const ox = Math.floor(g.player.body.x);
+  const oy = Math.floor(g.player.body.y + 0.5);
+  w.set(ox, oy, 0);
+  const insideBlocked = g.placeAt(ox, oy);
   check('cannot place inside the digger', insideBlocked === false);
-  check('placing spends the carried block', g.run.placed === 1, 'placed=' + g.run.placed);
+  check('placing spends the carried block', (g.run.carried[2] || 0) === stoneBefore - 1 && g.run.placed === 1, 'stone=' + g.run.carried[2] + ' placed=' + g.run.placed);
 
   // --- 4. Falling sand follows the tide --------------------------------------
   const sx = 20;
@@ -187,6 +195,23 @@ const script = String.raw`
   step(2);
   check('tide flips back', g.tide.state.dir === dirBefore, 'dir=' + g.tide.state.dir);
   check('a turn grants hazard grace', g.run.invuln >= 0 && g.tide.graceLeft() > 0, 'grace=' + g.tide.graceLeft().toFixed(2));
+
+  // A spike under the digger during that grace window must not cost a heart.
+  const graceHearts = g.run.hearts;
+  w.set(Math.floor(g.player.body.x), Math.floor(g.player.body.y), 8);
+  step(1);
+  check('post-flip grace blocks a spike', g.run.hearts === graceHearts, 'hearts=' + g.run.hearts);
+
+  // --- 5b. Forty seconds of play really is one tide -------------------------
+  g.reset();
+  const flips40 = g.run.flips;
+  let at = -1;
+  for (let i = 0; i < Math.round(40.5 * 60); i += 1) {
+    g.step(1 / 60, controls());
+    if (at < 0 && g.run.flips > flips40) at = (i + 1) / 60;
+  }
+  check('one flip in the first forty seconds', g.run.flips === flips40 + 1, 'flips=' + g.run.flips);
+  check('the flip lands on forty seconds', at >= 39.9 && at <= 40.1, 'at=' + at.toFixed(2) + 's');
 
   // --- 6. The dive quickens the fall ----------------------------------------
   const drop = (dive) => {

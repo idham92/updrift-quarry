@@ -759,7 +759,7 @@ export function createRenderer(canvas, art) {
     const y = 316;
     const w = 560;
     const x = cx - w / 2;
-    const up = Math.sin(time * 0.6) > 0;
+    const swing = Math.sin(time * 0.6);
     box(x, y - 12, w, 24, 12, 'rgba(255,255,255,0.06)', 'rgba(150,210,235,0.18)', 1);
     const mid = x + w / 2;
     g.fillStyle = 'rgba(255,255,255,0.16)';
@@ -768,8 +768,12 @@ export function createRenderer(canvas, art) {
     art.drawTideArrow(g, x + w + 24, y, 13, false, HUD.down);
     text('UPDRIFT', x + 12, y + 5, { size: 10, color: HUD.up, spacing: '2px' });
     text('DOWNPULL', x + w - 12, y + 5, { size: 10, color: HUD.down, align: 'right', spacing: '2px' });
-    const t = (Math.sin(time * 0.6) + 1) / 2;
-    const beadX = x + 26 + (w - 52) * t;
+    const t = (swing + 1) / 2;
+    // The bead glows in the colour of the end it is nearest: cyan on the updrift side, amber on
+    // the downpull side.
+    const up = t < 0.5;
+    // Keep it between the two labels: it must never paint over their letters.
+    const beadX = x + 96 + (w - 192) * t;
     g.save();
     g.shadowColor = up ? HUD.up : HUD.down;
     g.shadowBlur = 12;

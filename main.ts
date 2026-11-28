@@ -151,11 +151,16 @@ if (existsSync(shotsDir)) cpSync(shotsDir, join(out, 'screenshots'), { recursive
 // 3. The dossier: the game's source text and the screenshots' bytes, as the judge reads them.
 const dossier = buildDossier(out, DOSSIER_LIMITS);
 writeFileSync(join(out, 'dossier.json'), dossier);
+// Read it back: the gate compares the file's bytes, so a truncated or rewrapped write is a failure
+// even when the in-memory copy was right.
+const onDisk = readFileSync(join(out, 'dossier.json'));
+if (Buffer.compare(onDisk, Buffer.from(dossier)) !== 0) problems.push('dossier.json on disk differs from the dossier this run built');
 
 // 4. A build is only trustworthy if it repeats: the gate rebuilds the dossier and compares it byte
 //    for byte, so build it a second time and say at once if the two disagree.
 const again = buildDossier(out, DOSSIER_LIMITS);
-if (again !== dossier) problems.push('dossier.json is not reproducible: two builds from the same files differ');
+// Compare the bytes, not the array objects: two builds are the same dossier only when every byte matches.
+if (Buffer.compare(Buffer.from(again), Buffer.from(dossier)) !== 0) problems.push('dossier.json is not reproducible: two builds from the same files differ');
 
 // 5. A short report, so a hand-in problem shows up here rather than at the gate.
 const game = space(join(out, 'game'));

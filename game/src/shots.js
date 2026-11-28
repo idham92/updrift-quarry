@@ -61,7 +61,6 @@ function setTide(game, dir, seconds) {
 /** A common HUD state for the action shots: a run in progress with a stocked hotbar. */
 function setRun(game, overrides) {
   Object.assign(game.run, {
-    digs: 0,
     message: '',
     messageTimer: 0,
     mended: 0,
@@ -113,7 +112,7 @@ function sceneGameplay(game) {
     dug: 19,
     placed: 4,
     slot: 1,
-    message: 'Sky gem! 2 of 6',
+    message: 'Sky gem! 1 of 6',
     messageTimer: 3,
     carried: { [DIRT]: 12, [STONE]: 7, [SAND]: 4, [CLOUD]: 3, [VINE]: 2 },
   });
@@ -170,7 +169,7 @@ function sceneDescent(game) {
     dug: 27,
     placed: 5,
     slot: 1,
-    message: 'Gem 3 of 6',
+    message: 'Sky gem! 2 of 6',
     messageTimer: 3,
     carried: { [DIRT]: 11, [STONE]: 8, [CLOUD]: 2, [VINE]: 3 },
   });
