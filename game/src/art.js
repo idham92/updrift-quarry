@@ -3,8 +3,10 @@
 // hanging vine, spike shards). Each kind has three variants, so a wall does not repeat, and the
 // variant is picked from the cell's own coordinates by the renderer.
 //
-// The digger is a little suited figure with a lamp on its helmet, drawn from rectangles so it can be
-// mirrored upside-down when the tide is up.
+// The quarry's two floors get different paint: stone under the crust is cold and banded, while the
+// sky island's crystal is bright enough to read as a lit edge from far below. The digger is a small
+// suited figure with a lamp on its helmet, drawn from rectangles so it can hang upside-down when the
+// tide is up.
 import { AIR, BLOCKS, CLOUD, CRYSTAL, DIRT, GEM, SAND, SPIKE, STONE, VINE, BEDROCK } from './config.js';
 import { createRandom } from './random.js';
 
@@ -39,7 +41,19 @@ export function createArt() {
       return c;
     }
     if (id === CLOUD) {
-      paintCloud(g, rng);
+      paintCloud(g, rng, variant);
+      return c;
+    }
+    if (id === CRYSTAL) {
+      paintCrystal(g, b, rng, variant);
+      return c;
+    }
+    if (id === GEM) {
+      paintGemOre(g, b, rng, variant);
+      return c;
+    }
+    if (id === VINE) {
+      paintVinePattern(g, b, rng, variant);
       return c;
     }
 
@@ -74,12 +88,12 @@ export function createArt() {
       if (variant === 2) px(g, 5, 8, 2, 2, b.dark);
       // A hairline crack, so two stone tiles side by side never look stamped.
       if (variant !== 0) {
-        let cxp = 2 + Math.floor(rng() * 9);
-        let cyp = 3 + Math.floor(rng() * 6);
+        let cx = 2 + Math.floor(rng() * 9);
+        let cy = 3 + Math.floor(rng() * 6);
         for (let i = 0; i < 5; i += 1) {
-          px(g, cxp, cyp, 1, 1, b.dark);
-          cxp += rng() < 0.5 ? 1 : 0;
-          cyp += 1;
+          px(g, cx, cy, 1, 1, b.dark);
+          cx += rng() < 0.5 ? 1 : 0;
+          cy += 1;
         }
       }
     } else if (id === SAND) {
@@ -105,20 +119,6 @@ export function createArt() {
         px(g, x, y, 2, 1, '#b09070');
         px(g, x, y + 1, 1, 1, '#5b3a20');
       }
-    } else if (id === CRYSTAL) {
-      // Facets: two triangular highlights and a bright tip.
-      for (let i = 0; i < 4; i += 1) {
-        const x = 1 + Math.floor(rng() * 11);
-        const y = 1 + Math.floor(rng() * 9);
-        px(g, x, y, 2, 1, b.light);
-        px(g, x + 1, y + 1, 1, 1, b.dark);
-      }
-      px(g, 3 + variant, 3, 1, 1, '#ffffff');
-      px(g, 11 - variant, 9, 1, 1, '#e8ffff');
-    } else if (id === GEM) {
-      paintGem(g, b, variant);
-    } else if (id === VINE) {
-      paintVinePattern(g, b, rng, variant);
     } else if (id === BEDROCK) {
       for (let i = 0; i < 5; i += 1) {
         const x = Math.floor(rng() * 12);
@@ -130,19 +130,24 @@ export function createArt() {
     return c;
   }
 
-  function paintCloud(g, rng) {
+  function paintCloud(g, rng, variant) {
     const b = BLOCKS[CLOUD];
     px(g, 0, 0, ART, ART, b.base);
-    px(g, 0, ART - 2, ART, 2, b.dark);
-    px(g, 0, 0, ART, 1, b.light);
-    // Puffs: a row of rounded lobes along the top half.
+    // A soft body: a pale top, a cool belly, and a rim that catches the dawn on the lit edge.
+    px(g, 0, 0, ART, 3, b.light);
+    px(g, 0, ART - 4, ART, 4, b.dark);
+    px(g, 0, ART - 1, ART, 1, 'rgba(72,108,130,0.55)');
     for (let i = 0; i < 5; i += 1) {
       const x = 1 + Math.floor(rng() * 10);
       const y = 1 + Math.floor(rng() * 5);
       const r = 2 + Math.floor(rng() * 2);
       px(g, x, y, r + 1, r, b.light);
     }
-    for (let i = 0; i < 6; i += 1) px(g, Math.floor(rng() * 14), 6 + Math.floor(rng() * 8), 2, 1, b.fleck);
+    for (let i = 0; i < 6; i += 1) px(g, Math.floor(rng() * 14), 7 + Math.floor(rng() * 6), 2, 1, b.fleck);
+    // Two wisps trailing off the bottom, so a cloud bank is not a solid crate.
+    const wx = 2 + variant * 3;
+    px(g, wx, ART - 5, 5, 1, 'rgba(255,255,255,0.5)');
+    px(g, wx + 6, ART - 3, 3, 1, 'rgba(194,221,232,0.6)');
   }
 
   function paintSpike(g, rng, variant) {
@@ -163,11 +168,41 @@ export function createArt() {
     px(g, 6, 12, 4, 2, b.dark);
     px(g, 7, 13, 2, 1, b.base);
     px(g, 8, 4, 1, 1, '#ffffff');
+    // A thin warning glow around the tallest shard's base.
+    px(g, 5, 10, 1, 1, 'rgba(255,120,200,0.55)');
+    px(g, 11, 11, 1, 1, 'rgba(255,120,200,0.4)');
   }
 
-  function paintGem(g, b, variant) {
-    // Stone ground with a cut gem set into it.
-    px(g, 4, 4, 8, 8, '#2a2c34');
+  /**
+   * Sky crystal: a cool glassy face split into vertical facets, brightest at the top edge, with a
+   * couple of white glints. It is the island's signature tile, so it carries more contrast than the
+   * quarry's stone — from the ground it reads as a lit hem under the floating rock.
+   */
+  function paintCrystal(g, b, rng, variant) {
+    // The rock behind the crystal, so it still reads as a solid block.
+    px(g, 0, 0, ART, ART, b.dark);
+    const facets = variant === 0 ? [2, 7, 11] : variant === 1 ? [4, 9, 13] : [1, 6, 10, 14];
+    for (let i = 0; i < facets.length; i += 1) {
+      const fx = facets[i];
+      const wdt = 2 + (i % 2);
+      const hgt = 5 + Math.floor(rng() * 8);
+      px(g, fx, ART - hgt, wdt, hgt, i % 2 ? b.base : b.light);
+      px(g, fx, ART - hgt, wdt, 1, '#e9ffff');
+      px(g, fx + wdt - 1, ART - hgt + 1, 1, hgt - 1, b.dark);
+    }
+    // A cold seam along the top and bottom, the way a cut crystal catches the sky.
+    px(g, 0, 0, ART, 2, 'rgba(182,251,255,0.5)');
+    px(g, 0, ART - 2, ART, 2, 'rgba(18,112,127,0.7)');
+    for (let i = 0; i < 5; i += 1) px(g, 1 + Math.floor(rng() * 14), 2 + Math.floor(rng() * 12), 1, 1, '#ffffff');
+    if (variant === 2) px(g, 6, 5, 4, 1, 'rgba(233,255,255,0.85)');
+  }
+
+  /** Gem ore: plain stone with a cut gem set into it, glowing its own pink. */
+  function paintGemOre(g, b, rng, variant) {
+    px(g, 0, 0, ART, ART, b.base);
+    for (let i = 0; i < 16; i += 1) px(g, 1 + Math.floor(rng() * 14), 1 + Math.floor(rng() * 14), 1, 1, b.fleck);
+    px(g, 3, 3, 10, 10, '#2a2c34');
+    px(g, 4, 4, 8, 8, '#20222a');
     const shift = variant - 1;
     const facets = [
       [7, 3, 2, 1, '#f4f8ff'],
@@ -180,6 +215,10 @@ export function createArt() {
     for (const [x, y, w, h, c] of facets) px(g, x, y, w, h, c);
     px(g, 3, 6, 1, 2, b.light);
     px(g, 3, 9, 9, 1, b.dark);
+    // Glints in the stone around the seam, so a gem is findable at a glance in a dark wall.
+    px(g, 2, 5, 1, 1, 'rgba(255,150,225,0.7)');
+    px(g, 13, 8, 1, 1, 'rgba(255,150,225,0.5)');
+    px(g, 5, 13, 2, 1, 'rgba(255,205,240,0.35)');
   }
 
   function paintVinePattern(g, b, rng, variant) {
@@ -197,6 +236,8 @@ export function createArt() {
         px(g, cx + dir * 3, y + 1, 1, 2, b.light);
       }
     }
+    // A dark backing root at the top, so a vine tile set against stone does not look pasted on.
+    px(g, 0, 0, ART, 2, '#101b14');
   }
 
   /** A tile image for a block kind: `variant` 0 to 2 picks one of the three paint jobs. */
@@ -224,6 +265,14 @@ export function createArt() {
     g.translate(x + w / 2, y + h / 2);
     g.scale(facing, flip ? -1 : 1);
 
+    // The lamp's halo, drawn first so the suit sits inside it.
+    g.globalAlpha = alpha * 0.3;
+    g.fillStyle = '#ffe9a0';
+    g.beginPath();
+    g.arc(1.4 * u, -9.4 * u, 3.1 * u, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = alpha;
+
     // Backpack and its strap
     px(g, -4.8 * u, -1.6 * u, 2.2 * u, 5.4 * u, '#a9491f');
     px(g, -4.8 * u, -1.6 * u, 2.2 * u, 1.1 * u, '#c96a33');
@@ -234,10 +283,14 @@ export function createArt() {
     px(g, 0.5 * u, 3.9 * u - swing, 2.5 * u, 3.2 * u, '#2b7480');
     px(g, -2.9 * u, 7.1 * u + swing, 2.5 * u, 1.4 * u, '#2a2b38');
     px(g, 0.5 * u, 7.1 * u - swing, 2.5 * u, 1.4 * u, '#2a2b38');
+    // Boot caps glint, so the feet read against dark rock.
+    px(g, -2.9 * u, 8.5 * u + swing, 2.5 * u, 0.4 * u, '#59617a');
+    px(g, 0.5 * u, 8.5 * u - swing, 2.5 * u, 0.4 * u, '#59617a');
 
-    // Torso with a lighter chest plate and a belt
+    // Torso with a lighter chest plate, a belt and a little gem emblem on the chest.
     px(g, -3.1 * u, -2.6 * u, 6.3 * u, 6.6 * u, '#2f7f8c');
     px(g, -1.7 * u, -1.9 * u, 3.4 * u, 4.6 * u, '#49a3a8');
+    px(g, -1.0 * u, -1.1 * u, 1.4 * u, 1.4 * u, '#ffd98a');
     px(g, -3.1 * u, 2.9 * u, 6.3 * u, 1.1 * u, '#d9b25a');
     px(g, -0.7 * u, 3.0 * u, 1.5 * u, 0.9 * u, '#f0d38a');
 
@@ -256,11 +309,7 @@ export function createArt() {
     px(g, -2.3 * u, -7.3 * u, 4.8 * u, 1.0 * u, '#d6fbff');
     px(g, -1.4 * u, -6.6 * u, 1.2 * u, 1.2 * u, '#3a3f5c');
     px(g, 0.6 * u, -9.6 * u, 1.8 * u, 1.4 * u, '#ffe9a0');
-    g.globalAlpha = alpha * 0.35;
-    g.fillStyle = '#ffe9a0';
-    g.beginPath();
-    g.arc(1.5 * u, -9.0 * u, 2.4 * u, 0, Math.PI * 2);
-    g.fill();
+    px(g, 0.8 * u, -9.9 * u, 1.4 * u, 0.5 * u, '#fff6d2');
     g.restore();
   }
 
@@ -277,12 +326,16 @@ export function createArt() {
       [3, 7, 3, 1],
       [4, 8, 1, 1],
     ];
-    for (const [px0, py0, pw, ph] of shape) {
+    for (const [hx, hy, hw, hh] of shape) {
       g.fillStyle = filled ? '#ef476f' : '#2b2338';
-      g.fillRect(px0 * u, py0 * u, pw * u, ph * u);
+      g.fillRect(hx * u, hy * u, hw * u, hh * u);
       if (filled) {
         g.fillStyle = '#ff9fbb';
-        g.fillRect(px0 * u, py0 * u, pw * u, Math.max(1, ph * u * 0.34));
+        g.fillRect(hx * u, hy * u, hw * u, Math.max(1, hh * u * 0.34));
+      } else {
+        // The empty heart keeps a thin rim, so a lost heart still shows its shape.
+        g.fillStyle = 'rgba(255,160,190,0.16)';
+        g.fillRect(hx * u, hy * u, hw * u, 1);
       }
     }
     g.restore();
@@ -294,10 +347,10 @@ export function createArt() {
     g.save();
     g.translate(x, y);
     if (glow > 0) {
-      g.globalAlpha = 0.22 * glow;
+      g.globalAlpha = 0.24 * glow;
       g.fillStyle = '#ff7bd5';
       g.beginPath();
-      g.arc(5 * u, 5 * u, 5.4 * u, 0, Math.PI * 2);
+      g.arc(5 * u, 5 * u, 5.6 * u, 0, Math.PI * 2);
       g.fill();
       g.globalAlpha = 1;
     }
@@ -331,10 +384,30 @@ export function createArt() {
     g.restore();
   }
 
-  return { tile, drawDigger, drawHeart, drawGem, drawTideArrow, variants: VARIANTS };
+  /**
+   * A small tick mark for the tide dial: one chevron pointing the way gravity will pull, drawn in
+   * the next tide's colour. The HUD uses a row of them so the coming turn is legible at a glance.
+   */
+  function drawChevron(g, cx, cy, size, up, color, alpha = 1) {
+    g.save();
+    g.globalAlpha = alpha;
+    g.translate(cx, cy);
+    g.strokeStyle = color;
+    g.lineWidth = Math.max(1, size * 0.28);
+    g.lineCap = 'round';
+    g.beginPath();
+    const s = up ? -1 : 1;
+    g.moveTo(-size, s * size * 0.3);
+    g.lineTo(0, -s * size * 0.55);
+    g.lineTo(size, s * size * 0.3);
+    g.stroke();
+    g.restore();
+  }
+
+  return { tile, drawDigger, drawHeart, drawGem, drawTideArrow, drawChevron, variants: VARIANTS };
 }
 
-/** A scaled pixel, for the gem icon. */
+/** A scaled pixel, for the HUD's icons. */
 function pxu(g, x, y, w, h, u, color) {
   g.fillStyle = color;
   g.fillRect(x * u, y * u, w * u, h * u);

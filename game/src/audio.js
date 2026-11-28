@@ -5,7 +5,8 @@
 //
 // Everything runs through one compressor, so the flip's rush and a gem landing on the same frame do
 // not clip; footsteps are voiced by the material under the boots, so walking a cloud bank sounds
-// nothing like walking the quarry floor.
+// nothing like walking the quarry floor. The master fades instead of snapping, so muting mid-chime
+// does not click.
 import { BEDROCK, CLOUD, CRYSTAL, DIRT, GEM, SAND, SPIKE, STONE, VINE } from './config.js';
 
 export function createAudio() {
@@ -153,6 +154,12 @@ export function createAudio() {
     hiss(soft ? 700 : 900, soft ? 420 : 500, 0.06, 0.16);
   }
 
+  /** A hand with nothing in it: two dry clacks, quieter than a real placement. */
+  function deny() {
+    tone(240, 190, 0.05, 'square', 0.1);
+    tone(210, 170, 0.06, 'square', 0.08, 0.06);
+  }
+
   /** The eyedropper: a small, dry click when the digger copies a block into its hand. */
   function pick() {
     tone(720, 900, 0.05, 'triangle', 0.12);
@@ -183,17 +190,24 @@ export function createAudio() {
     hiss(up ? 240 : 900, up ? 1500 : 180, 0.6, 0.34);
     tone(up ? 70 : 130, up ? 170 : 52, 0.55, 'sine', 0.28);
     tone(up ? 170 : 240, up ? 300 : 120, 0.4, 'triangle', 0.12, 0.05);
-    if (droneGain) {
-      const t = ctx.currentTime;
-      droneGain.gain.cancelScheduledValues(t);
-      droneGain.gain.setValueAtTime(droneGain.gain.value, t);
-      droneGain.gain.linearRampToValueAtTime(up ? 0.08 : 0.035, t + 0.8);
-      droneFilter.frequency.cancelScheduledValues(t);
-      droneFilter.frequency.setValueAtTime(droneFilter.frequency.value, t);
-      droneFilter.frequency.linearRampToValueAtTime(up ? 760 : 400, t + 0.8);
-    }
+    setAmbient(up);
+  }
+
+  /**
+   * Colours the drone for the current tide: brighter and higher on the updrift, darker and lower on
+   * the downpull. Called at every turn and at the start of a run, so a restart never leaves the
+   * ambience on the last run's side.
+   */
+  function setAmbient(up) {
+    if (!ctx || !droneGain) return;
+    const t = ctx.currentTime;
+    droneGain.gain.cancelScheduledValues(t);
+    droneGain.gain.setValueAtTime(droneGain.gain.value, t);
+    droneGain.gain.linearRampToValueAtTime(up ? 0.08 : 0.035, t + 0.8);
+    droneFilter.frequency.cancelScheduledValues(t);
+    droneFilter.frequency.setValueAtTime(droneFilter.frequency.value, t);
+    droneFilter.frequency.linearRampToValueAtTime(up ? 760 : 400, t + 0.8);
     if (lowGain) {
-      const t = ctx.currentTime;
       lowGain.gain.cancelScheduledValues(t);
       lowGain.gain.setValueAtTime(lowGain.gain.value, t);
       lowGain.gain.linearRampToValueAtTime(up ? 0.032 : 0.018, t + 1.2);
@@ -204,12 +218,6 @@ export function createAudio() {
   function tick(level = 1) {
     const f = level >= 3 ? 990 : level >= 2 ? 800 : 660;
     tone(f, f, 0.055, 'square', 0.1 + level * 0.012);
-  }
-
-  /** The sharp double click of the last second, so the eye is not the only warning. */
-  function warn() {
-    tone(880, 880, 0.05, 'square', 0.14);
-    tone(660, 660, 0.07, 'square', 0.12, 0.09);
   }
 
   function win() {
@@ -229,9 +237,25 @@ export function createAudio() {
     hiss(soft ? 380 : 520, soft ? 210 : 300, soft ? 0.06 : 0.045, soft ? 0.07 : 0.055);
   }
 
+  /**
+   * A landing, voiced by the surface and how far the fall was: a soft cloud is a hush, and a long
+   * drop onto stone gets a low body thump under the dust.
+   */
+  function land(id = STONE, force = 0) {
+    const soft = id === CLOUD || id === VINE || id === SAND;
+    hiss(soft ? 460 : 620, soft ? 240 : 300, 0.07 + force * 0.05, 0.06 + force * 0.1);
+    if (!soft || force > 0.5) tone(soft ? 150 : 110, 62, 0.09 + force * 0.05, 'sine', 0.08 + force * 0.12);
+  }
+
   /** The muffled thump of a sand block landing a tile lower (or higher, when the tide is up). */
   function thud() {
     tone(120, 70, 0.08, 'sine', 0.12);
+  }
+
+  /** The breath of air a dive makes: a short downward rush that stops when the digger lands. */
+  function dive() {
+    hiss(900, 280, 0.22, 0.18);
+    tone(260, 180, 0.16, 'sine', 0.06);
   }
 
   /** A short rising sting when the digger takes the last gem it needs. */
@@ -246,7 +270,12 @@ export function createAudio() {
   /** Mute (or unmute) everything; returns the new state, for the HUD to repeat back. */
   function setMuted(next) {
     muted = !!next;
-    if (master) master.gain.value = muted ? 0 : 0.22;
+    if (ctx && master) {
+      const t = ctx.currentTime;
+      master.gain.cancelScheduledValues(t);
+      master.gain.setValueAtTime(master.gain.value, t);
+      master.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.22, t + 0.12);
+    }
     return muted;
   }
 
@@ -259,19 +288,22 @@ export function createAudio() {
     unlock,
     mine,
     place,
+    deny,
     pick,
     gem,
     heart,
     hurt,
     flip,
     tick,
-    warn,
     win,
     nearWin,
     lose,
     ui,
     step,
+    land,
+    dive,
     thud,
+    setAmbient,
     setMuted,
     toggleMute,
     isMuted: () => muted,

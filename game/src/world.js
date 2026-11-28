@@ -5,6 +5,10 @@
 // crusted in sky crystal with the last gems embedded just inside and vines hanging off its edges.
 // The tide passes through the world at each flip, so the one block that falls, sand, falls whichever
 // way the tide pulls — which is what makes the underside worth mining.
+//
+// Two kinds of noise do the shaping: a smooth fbm for the horizon's roll, and a ridged field for the
+// tunnels, which come out as winding passages rather than a row of round bubbles. Every gem is
+// checked against the grid after it is set, so a seam can never be buried in deep rock.
 import {
   AIR,
   BEDROCK,
@@ -14,13 +18,14 @@ import {
   DIRT,
   FALL_EVERY,
   GEM,
+  ROCK,
   SAND,
   SPIKE,
   STONE,
   VINE,
   WORLD,
 } from './config.js';
-import { createFbm } from './random.js';
+import { createFbm, createRidged, wobble } from './random.js';
 
 export function createWorld(random) {
   const w = WORLD.width;
@@ -28,9 +33,11 @@ export function createWorld(random) {
   const cells = new Uint8Array(w * h);
   const state = {
     surface: new Int16Array(w),
-    island: { x0: 0, x1: 0, top: 0, center: 0, underside: new Int16Array(w) },
+    island: { x0: 0, x1: 0, top: 0, center: 0, underside: new Int16Array(w), drips: [] },
+    outcrop: { x0: 0, x1: 0, y: 0 },
     gems: [],
     chasms: [],
+    tunnels: [],
     spawn: { x: 0, y: 0 },
     settleClock: 0,
   };
@@ -62,25 +69,60 @@ export function createWorld(random) {
     if (random() < 0.35) set(cx + halfWidth - 1, cy, SPIKE);
   }
 
+  /**
+   * A winding tunnel: walk down and across from (x, y) for `len` cells, boring a two-cell-high
+   * passage. The heading drifts with a hash, so no two tunnels run the same way, and the tunnel is
+   * capped so it cannot wander into the bedrock floor.
+   */
+  function addTunnel(x, y, len, drift) {
+    let cx = x;
+    let cy = y;
+    const cellsAlong = [];
+    for (let i = 0; i < len; i += 1) {
+      const wob = wobble(cx, cy, drift) * 0.9;
+      cx += wob > 0.2 ? 1 : wob < -0.35 ? -1 : 0;
+      cy += wob > -0.1 ? 1 : 0;
+      cx = Math.max(2, Math.min(w - 3, cx));
+      cy = Math.max(6, Math.min(h - 4, cy));
+      for (let dy = 0; dy < 2; dy += 1) {
+        if (get(cx, cy + dy) !== BEDROCK) set(cx, cy + dy, AIR);
+      }
+      cellsAlong.push([cx, cy]);
+    }
+    state.tunnels.push(cellsAlong);
+    // A few crystal glints on the tunnel walls, so a lit passage has something to catch the lamp.
+    for (let i = 2; i < cellsAlong.length; i += 5) {
+      const [tx, ty] = cellsAlong[i];
+      if (get(tx + 1, ty) === STONE && random() < 0.55) set(tx + 1, ty, CRYSTAL);
+    }
+    return cellsAlong;
+  }
+
   /** Bury one gem where it can be reached: it finds a stone cell near (x, y) and swaps it. */
   function buryGem(x, y, tag) {
-    for (let tries = 0; tries < 10; tries += 1) {
-      const gx = Math.max(1, Math.min(w - 2, x + Math.round((random() - 0.5) * 2)));
-      const gy = Math.max(2, Math.min(h - 3, y + Math.round((random() - 0.5) * 2)));
+    for (let tries = 0; tries < 14; tries += 1) {
+      const gx = Math.max(1, Math.min(w - 2, x + Math.round((random() - 0.5) * 3)));
+      const gy = Math.max(2, Math.min(h - 4, y + Math.round((random() - 0.5) * 3)));
       if (get(gx, gy) === STONE) {
         set(gx, gy, GEM);
+        // Open one cell beside the seam, so the gem is visible from a tunnel and not sealed in rock.
+        if (get(gx + 1, gy) === STONE) set(gx + 1, gy, AIR);
         state.gems.push([gx, gy, tag]);
         return;
       }
     }
-    set(x, y, GEM);
-    state.gems.push([x, y, tag]);
+    const gx = Math.max(1, Math.min(w - 2, x));
+    const gy = Math.max(2, Math.min(h - 3, y));
+    set(gx, gy, GEM);
+    state.gems.push([gx, gy, tag]);
   }
 
   function generate() {
     cells.fill(AIR);
     state.gems.length = 0;
     state.chasms.length = 0;
+    state.tunnels.length = 0;
+    state.island.drips.length = 0;
     for (let x = 0; x < w; x += 1) state.island.underside[x] = 0;
 
     // 1. Rolling ground: a dirt crust over a stone body, deep rock at the very bottom. Fractal noise
@@ -132,7 +174,18 @@ export function createWorld(random) {
       }
     }
 
+    // 2c. Winding tunnels: the ridged field gives their headings a natural drift, and they are what a
+    //     digger following a glint of crystal actually walks through.
+    const ridge = createRidged(778, 3);
+    for (let i = 0; i < 4; i += 1) {
+      const startX = Math.round(w * (0.12 + i * 0.24)) + Math.floor(random() * 5) - 2;
+      const startY = state.surface[Math.max(1, Math.min(w - 2, startX))] + 5 + Math.floor(random() * 6);
+      const depthBias = ridge(startX * 0.03, i * 0.7) * 8;
+      addTunnel(startX, startY, 14 + Math.floor(depthBias), i * 3 + 1);
+    }
+
     // 3. Chasms: two open shafts straight down past the rock, with nothing at the bottom but void.
+    //    Their lips are sand, so digging along a rim makes the ground at the edge give way.
     const chasmXs = [
       Math.round(w * 0.17) + Math.floor(random() * 3),
       Math.round(w * 0.83) - Math.floor(random() * 3),
@@ -140,13 +193,20 @@ export function createWorld(random) {
     for (const cx of chasmXs) {
       const top = Math.min(state.surface[cx], state.surface[cx + 1]);
       for (let y = top; y < h; y += 1) for (let dx = 0; dx <= 1; dx += 1) set(cx + dx, y, AIR);
+      for (const lipX of [cx - 1, cx + 2]) {
+        for (let dx = 0; dx < 2; dx += 1) {
+          if (get(lipX, top) === DIRT || get(lipX, top) === STONE) set(lipX, top, SAND);
+        }
+      }
       state.chasms.push({ x: cx, top });
     }
 
     // 4. The sky island: a domed rock that floats above the middle of the quarry. Its underside is
     //    the ceiling the digger walks on when the tide is up, so it gets a ragged crystal crust.
+    //    It is narrower and thinner than the quarry is wide, so it reads as an object in the sky from
+    //    the ground: a dark violet body, a dirt crown, a bright crystal hem, sky all around it.
     const center = Math.floor(w / 2) + Math.round((random() - 0.5) * 4);
-    const half = 12;
+    const half = 9;
     const x0 = center - half;
     const x1 = center + half;
     const underside = state.island.underside;
@@ -155,18 +215,18 @@ export function createWorld(random) {
     state.island.center = center;
     for (let x = x0; x <= x1; x += 1) {
       const t = (x - x0) / (x1 - x0);
-      const dome = Math.round(6 * Math.sin(Math.PI * t));
-      const edge = t < 0.08 || t > 0.92;
-      const top = 12 - dome + Math.round((random() - 0.5) * 1.6);
-      const thick = (edge ? 3 : 5) + Math.round(6 * Math.sin(Math.PI * t)) + Math.floor(random() * 2.6);
+      const dome = Math.round(5 * Math.sin(Math.PI * t));
+      const edge = t < 0.1 || t > 0.9;
+      const top = 12 - dome + Math.round((random() - 0.5) * 1.2);
+      const thick = (edge ? 2 : 3) + Math.round(4 * Math.sin(Math.PI * t)) + Math.floor(random() * 1.8);
       const bottom = top + thick;
       underside[x] = bottom;
       for (let y = top; y <= bottom; y += 1) {
-        let id = STONE;
+        let id = ROCK;
         if (y <= top + 1) id = DIRT;
         else if (y >= bottom) id = CRYSTAL;
-        else if (random() < 0.05) id = CRYSTAL; // crystal veins through the rock
-        else if (y >= bottom - 2 && random() < 0.3) id = CRYSTAL;
+        else if (random() < 0.07) id = CRYSTAL; // crystal veins through the rock
+        else if (y >= bottom - 2 && random() < 0.34) id = CRYSTAL;
         set(x, y, id);
       }
       if (x === x0) state.island.top = top;
@@ -175,8 +235,49 @@ export function createWorld(random) {
     // Rock teeth hanging under the island, so it reads as a floating rock from the ground.
     for (const sx of [center - 6, center - 3, center + 3, center + 6]) {
       const len = 2 + Math.floor(random() * 4);
-      for (let i = 1; i <= len; i += 1) set(sx, underside[sx] + i, i === len ? CRYSTAL : STONE);
+      for (let i = 1; i <= len; i += 1) set(sx, underside[sx] + i, i === len ? CRYSTAL : ROCK);
       underside[sx] += len;
+    }
+
+    // 4b. Crystal drips: short, uneven teeth along the whole hem, so the underside's silhouette
+    //     reads at a glance and a rising digger has cells to catch the pick on. At least four teeth
+    //     are forced, so the hem is never a smooth plank.
+    const hem = [];
+    for (let x = x0 + 1; x <= x1 - 1; x += 1) hem.push(x);
+    for (let i = 0; i < 4; i += 1) {
+      const pickIndex = Math.floor(random() * hem.length);
+      const x = hem.splice(pickIndex, 1)[0];
+      const len = 2 + Math.floor(random() * 2);
+      for (let k = 1; k <= len; k += 1) {
+        if (get(x, underside[x] + k) !== AIR) break;
+        set(x, underside[x] + k, k === len ? CRYSTAL : ROCK);
+      }
+      state.island.drips.push([x, underside[x], len]);
+      underside[x] += len;
+    }
+    for (let x = x0 + 1; x <= x1 - 1; x += 1) {
+      const t = (x - x0) / (x1 - x0);
+      if (random() > 0.14 + 0.3 * Math.sin(Math.PI * t)) continue;
+      const len = 1 + Math.floor(random() * 3);
+      for (let i = 1; i <= len; i += 1) {
+        if (get(x, underside[x] + i) !== AIR) break;
+        set(x, underside[x] + i, i === len ? CRYSTAL : ROCK);
+      }
+      state.island.drips.push([x, underside[x], len]);
+      underside[x] += len;
+    }
+
+    // 4c. A small sister outcrop to one side, catching the dawn light: the island is not the only
+    //     thing in the sky, and a flip can drop a digger onto it.
+    const outCx = random() < 0.5 ? x0 - 8 : x1 + 8;
+    const outHalf = 3;
+    state.outcrop = { x0: outCx - outHalf, x1: outCx + outHalf, y: 19 };
+    for (let dx = -outHalf; dx <= outHalf; dx += 1) {
+      const t = (dx + outHalf) / (outHalf * 2);
+      const top = 17 + Math.round(3 * Math.sin(Math.PI * t)) + Math.round((random() - 0.5) * 1.2);
+      const bottom = top + 2 + Math.round(2 * Math.sin(Math.PI * t));
+      for (let y = top; y <= bottom; y += 1) set(outCx + dx, y, y >= bottom ? CRYSTAL : y === top ? DIRT : ROCK);
+      if (dx === 0) state.outcrop.y = top;
     }
 
     // 5. Three sky gems buried just inside the island, a short dig up through its underside.
@@ -231,6 +332,38 @@ export function createWorld(random) {
       for (let dy = -4; dy <= 0; dy += 1) if (get(sx + dx, sy + dy) !== AIR && dy < 0) set(sx + dx, sy + dy, AIR);
     }
     state.spawn = { x: sx, y: sy - 1 };
+
+    // 13. Last, a guard: a later feature (a cave, the spawn clearing) can bury a gem in air or rock,
+    //     and a run with five gems could never be finished. Each stray gem is moved to the nearest
+    //     stone cell beside it, so the count is always GEMS_TOTAL and every seam is minable.
+    for (const gem of state.gems) {
+      const gx = gem[0];
+      const gy = gem[1];
+      if (inside(gx, gy) && get(gx, gy) === GEM) continue;
+      const found = nearestStone(gx, gy, 7);
+      if (found) {
+        set(gx, gy, AIR);
+        set(found.x, found.y, GEM);
+        gem[0] = found.x;
+        gem[1] = found.y;
+      } else {
+        set(gx, gy, GEM);
+      }
+    }
+  }
+
+  /** The nearest plain stone or floatstone cell to (x, y) within `radius`, or null: rescues a stray gem. */
+  function nearestStone(x, y, radius) {
+    for (let r = 1; r <= radius; r += 1) {
+      for (let dy = -r; dy <= r; dy += 1) {
+        for (let dx = -r; dx <= r; dx += 1) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const id = get(x + dx, y + dy);
+        if (inside(x + dx, y + dy) && (id === STONE || id === ROCK)) return { x: x + dx, y: y + dy };
+        }
+      }
+    }
+    return null;
   }
 
   /** Dig the cell; returns the block that was there, or AIR when it cannot be dug. */

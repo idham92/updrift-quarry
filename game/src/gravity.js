@@ -7,10 +7,15 @@
 // A long frame (a stalled tab, a slow first paint) must not skip a turn, so `update` walks the time
 // left in the current direction and carries the rest over -- but it never turns more than a couple of
 // times in one step, so a suspended tab cannot spend a run's whole tide in one call.
+//
+// The clock also keeps its own beat ledger: `update` records which countdown seconds it crossed, and
+// `takeBeats` hands them to the caller once. That way the last five seconds tick exactly once each,
+// even when a frame is longer than a second, and the game never needs its own tick bookkeeping.
 import { FLIP_GRACE, FLIP_SECONDS, TIDE_BEATS, TIDE_WARN } from './config.js';
 
 export function createTide() {
   const tide = { dir: 1, remaining: FLIP_SECONDS, flips: 0, warn: false, grace: 0, pulse: 0 };
+  let beats = [];
 
   function reset() {
     tide.dir = 1;
@@ -19,6 +24,7 @@ export function createTide() {
     tide.warn = false;
     tide.grace = 0;
     tide.pulse = 0;
+    beats = [];
   }
 
   /** Put the clock where a staged scene wants it; `dir` -1 means gravity is already pulling up. */
@@ -26,17 +32,30 @@ export function createTide() {
     tide.dir = dir < 0 ? -1 : 1;
     tide.remaining = Math.max(0.001, Math.min(FLIP_SECONDS, seconds));
     tide.warn = tide.remaining <= TIDE_WARN;
+    beats = [];
+  }
+
+  /** How loud a crossed beat should be: 1 warm, 2 near, 3 the last second. */
+  function beatLevel(beat) {
+    if (beat <= 1) return 3;
+    if (beat <= 3) return 2;
+    return 1;
   }
 
   /**
-   * Run the clock. Returns how many turns it crossed this step (0 or 1 in play; the second is only
-   * reachable through a scene or a debug jump).
+   * Run the clock. Returns how many turns it crossed this step (0, 1 in play, 2 only through a
+   * debug jump or a scene). Crossed countdown seconds are queued for `takeBeats`.
    */
   function update(dt) {
     tide.grace = Math.max(0, tide.grace - dt);
     tide.pulse = Math.max(0, tide.pulse - dt * 2.4);
+    const before = tide.remaining;
     tide.remaining -= dt;
     tide.warn = tide.remaining <= TIDE_WARN;
+    for (const beat of TIDE_BEATS) {
+      // A beat counts when the clock passes it on its way down, not when a scene drops below it.
+      if (before > beat && tide.remaining <= beat) beats.push(beatLevel(beat));
+    }
     let turns = 0;
     while (tide.remaining <= 0 && turns < 2) {
       tide.dir = -tide.dir;
@@ -49,7 +68,16 @@ export function createTide() {
     // Fresh turn: a breath of grace, and a pulse the renderer uses for the flash of the shift.
     tide.grace = FLIP_GRACE;
     tide.pulse = 1;
+    beats = [];
     return turns;
+  }
+
+  /** The countdown ticks crossed since the last call, each 1 (warm) to 3 (the last second). */
+  function takeBeats() {
+    if (!beats.length) return [];
+    const taken = beats;
+    beats = [];
+    return taken;
   }
 
   /** Seconds left before the next turn. */
@@ -60,6 +88,9 @@ export function createTide() {
 
   /** Whether gravity is pulling up right now (the tide is high). */
   const up = () => tide.dir < 0;
+
+  /** The direction gravity will pull from the next turn on (the one the clock is racing toward). */
+  const nextDir = () => -tide.dir;
 
   /** How close the turn is, 0 far away, 1 at the turn: the HUD's warning strength. */
   const urgency = () => Math.max(0, Math.min(1, 1 - tide.remaining / TIDE_WARN));
@@ -72,9 +103,6 @@ export function createTide() {
     return 3;
   };
 
-  /** The countdown beats the clock has passed, so the caller can tick the last seconds once each. */
-  const beatsPassed = (previous) => TIDE_BEATS.filter((beat) => previous > beat && tide.remaining <= beat).length;
-
   /** The name the HUD gives the current tide: one word, so the twist has a vocabulary. */
   const label = () => (tide.dir < 0 ? 'UPDRIFT' : 'DOWNPULL');
 
@@ -84,5 +112,20 @@ export function createTide() {
   /** Seconds of grace left after a turn (0 once it has run out). */
   const graceLeft = () => tide.grace;
 
-  return { state: tide, update, reset, set, left, progress, up, urgency, warnLevel, beatsPassed, label, safe, graceLeft };
+  return {
+    state: tide,
+    update,
+    reset,
+    set,
+    left,
+    progress,
+    up,
+    nextDir,
+    urgency,
+    warnLevel,
+    takeBeats,
+    label,
+    safe,
+    graceLeft,
+  };
 }

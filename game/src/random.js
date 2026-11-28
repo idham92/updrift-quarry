@@ -90,6 +90,15 @@ export function hash3(x, y, z) {
 }
 
 /**
+ * A hash that also takes a float, for per-frame glints that must stay tied to a cell rather than to
+ * the frame: the cave's strata shimmer and the crystal's sparkle both key off the world, not a clock,
+ * so a paused frame is identical to the next.
+ */
+export function hashAt(x, y, t) {
+  return hash3(x, y, Math.floor(t * 6.0) + 977);
+}
+
+/**
  * A 32-bit hash of a string, so a world can be named ("basalt-9", "quarry") instead of only numbered
  * and still rebuild the same way. FNV-1a, with the sign dropped.
  */
@@ -152,4 +161,14 @@ export function createFbm(seed, octaves = 3) {
 export function createRidged(seed, octaves = 3) {
   const fbm = createFbm(seed, octaves);
   return (x, y) => 1 - Math.abs(fbm(x, y) * 2 - 1);
+}
+
+/**
+ * A cheap, stable wobble in [-1, 1] for a cell and a step, used where a curve must look hand-drawn:
+ * the cave strata and the island's crystal drips both read better with it than with raw noise.
+ */
+export function wobble(x, y, salt = 0) {
+  const a = hash3(x, y, 41 + salt) * Math.PI * 2;
+  const b = hash3(y, x, 97 + salt) * Math.PI * 2;
+  return Math.sin(a) * 0.6 + Math.cos(b) * 0.4;
 }

@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Updrift Quarry: a block sandbox where gravity flips every forty seconds, so the digger falls up to mine the sky island's underside, then down again. Dig six sky gems with three hearts.">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#06070f">
 <title>Updrift Quarry</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141024'/%3E%3Cpath d='M16 6l7 9-7 11-7-11z' fill='%23ff7bd5'/%3E%3Cpath d='M16 6l7 9H9z' fill='%236ee7f2'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141024'/%3E%3Cpath d='M16 5l7 10-7 12-7-12z' fill='%23ff7bd5'/%3E%3Cpath d='M16 5l7 10H9z' fill='%236ee7f2'/%3E%3C/svg%3E">
 <style>
   :root {
     --night: #06070f;
     --glow: #8ff2ff;
+    --ember: #ffcf7b;
     --ink: #dfeaf7;
+    --dim: rgba(160, 200, 220, 0.55);
   }
   html, body {
     margin: 0;
@@ -42,22 +45,53 @@
     inset: 0;
     display: grid;
     place-content: center;
-    gap: 12px;
+    justify-items: center;
+    gap: 14px;
     text-align: center;
     letter-spacing: 0.32em;
     font-size: 11px;
     text-transform: uppercase;
-    color: rgba(160, 200, 220, 0.55);
-    transition: opacity 260ms ease-out;
+    color: var(--dim);
+    transition: opacity 300ms ease-out;
     pointer-events: none;
   }
   #boot strong {
-    font-size: 26px;
+    font-size: 27px;
     letter-spacing: 0.16em;
     color: #a9f6ff;
     text-shadow: 0 0 26px rgba(140, 240, 255, 0.35);
   }
   #boot span { letter-spacing: 0.14em; }
+  /* The tide in miniature: a bar that fills toward the turn, then empties. */
+  #boot .tide {
+    width: 190px;
+    height: 3px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: rgba(143, 242, 255, 0.12);
+    position: relative;
+  }
+  #boot .tide::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform-origin: left center;
+    background: linear-gradient(90deg, var(--glow), var(--ember));
+    animation: swell 2.4s ease-in-out infinite;
+  }
+  #boot .tip { letter-spacing: 0.08em; font-size: 11px; opacity: 0.7; text-transform: none; }
+  #boot .fail { display: none; max-width: 560px; color: #ffb6c9; letter-spacing: 0.02em; text-transform: none; line-height: 1.5; }
+  body.load-failed #boot .fail { display: block; }
+  body.load-failed #boot .tide { display: none; }
+  @keyframes swell {
+    0% { transform: scaleX(0.08); opacity: 0.6; }
+    45% { transform: scaleX(1); opacity: 1; }
+    55% { transform: scaleX(1); opacity: 1; }
+    100% { transform: scaleX(0.08); opacity: 0.6; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #boot .tide::after { animation: none; transform: scaleX(0.4); }
+  }
   body.ready #boot { opacity: 0; }
   noscript {
     position: fixed;
@@ -72,9 +106,15 @@
 </style>
 </head>
 <body>
-<div id="boot">
+<div id="boot" role="status" aria-live="polite">
   <strong>Updrift Quarry</strong>
   <span>lowering the digger</span>
+  <div class="tide" aria-hidden="true"></div>
+  <div class="tip">gravity turns every forty seconds</div>
+  <div class="fail">
+    The game's own scripts did not start. Reload the page; if it keeps failing, open the console
+    for the first error — every file it needs sits beside this one.
+  </div>
 </div>
 <canvas id="game" width="1280" height="720" tabindex="0"
   aria-label="Updrift Quarry: a block sandbox where gravity flips every forty seconds, so the digger falls up to mine the sky island's underside, then down again. Dig six sky gems with three hearts."></canvas>
@@ -82,15 +122,32 @@
 <script type="module" src="./src/main.js"></script>
 <script type="module">
   // Paint the boot note away once the game's own module has booted. Two frames is enough for the
-  // first canvas frame to land, and nothing here waits on a network resource.
+  // first canvas frame to land, and nothing here waits on a network resource. If the module never
+  // arrives, the note says so instead of leaving a blank page.
   const boot = document.getElementById('boot');
   const canvas = document.getElementById('game');
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      document.body.classList.add('ready');
-      setTimeout(() => boot?.remove(), 400);
-      canvas.focus({ preventScroll: true });
-    });
+  let started = false;
+  const markStarted = () => {
+    started = true;
+    document.body.classList.add('ready');
+    setTimeout(() => boot?.remove(), 420);
+    canvas.focus({ preventScroll: true });
+  };
+  // The game publishes its one handle at the end of its module, so its presence is the boot signal:
+  // a page whose module never loaded keeps the note, and says why after a few seconds.
+  const watch = window.setInterval(() => {
+    if (window.__updrift) {
+      window.clearInterval(watch);
+      requestAnimationFrame(() => requestAnimationFrame(markStarted));
+    }
+  }, 80);
+  setTimeout(() => {
+    if (!started) document.body.classList.add('load-failed');
+  }, 6000);
+  window.addEventListener('error', (event) => {
+    if (started) return;
+    document.body.classList.add('load-failed');
+    if (event?.message) console.error(event.message);
   });
 </script>
 </body>

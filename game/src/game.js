@@ -2,11 +2,16 @@
 // carries, the six gems, three hearts, and the tide clock. One step turns the tide, drops loose
 // blocks, moves the body, settles the digger's heart when a spike or the void catches it, and
 // performs whatever dig or place the mouse asked for.
+//
+// What a mined block gives back comes from the block table's `drop`, not from a switch here: dirt,
+// stone, sand and vine give themselves, sky crystal crumbles into cloud (so mining the island's
+// underside is how you stock footholds), and a gem is kept for the goal instead of the hotbar.
 import {
   AIR,
   BLOCKS,
   DIG_DELAY,
   GEM,
+  GEM_HEAL,
   GEMS_TOTAL,
   HOTBAR,
   HURT_SECONDS,
@@ -46,6 +51,7 @@ export function createGame(random, audio) {
     carried: {},
     dug: 0,
     placed: 0,
+    mended: 0,
     message: '',
     messageTimer: 0,
     cause: '',
@@ -53,9 +59,10 @@ export function createGame(random, audio) {
     safe: { x: 0, y: 0, dir: 1 },
     digClock: 0,
     placeClock: 0,
-    tickAt: 0,
-    shakeSeed: 0,
     stepClock: 0,
+    diveClock: 0,
+    shakeSeed: 0,
+    sampleFlash: 0,
   };
 
   function say(text, seconds = 2.2) {
@@ -79,18 +86,21 @@ export function createGame(random, audio) {
       carried: { ...START_KIT },
       dug: 0,
       placed: 0,
+      mended: 0,
       message: '',
       messageTimer: 0,
       cause: '',
       hurtFlash: 0,
       digClock: 0,
       placeClock: 0,
-      tickAt: 0,
       stepClock: 0,
+      diveClock: 0,
+      sampleFlash: 0,
     });
     run.safe = { x: player.body.x, y: player.body.y, dir: 1 };
     camera.shake = 0;
     follow(1);
+    audio.setAmbient(false);
   }
 
   /** Ease the camera toward the digger, kept inside the world's frame (and a little above it). */
@@ -102,7 +112,7 @@ export function createGame(random, audio) {
     camera.x += (tx - camera.x) * rate;
     camera.y += (ty - camera.y) * rate;
     camera.x = Math.max(0, Math.min(world.width * TILE - VIEW.width, camera.x));
-    camera.y = Math.max(-200, Math.min(world.height * TILE - VIEW.height, camera.y));
+    camera.y = Math.max(-220, Math.min(world.height * TILE - VIEW.height, camera.y));
   }
 
   /** Frame the sky island and the ground below it: the view behind the title screen. */
@@ -170,9 +180,21 @@ export function createGame(random, audio) {
       audio.gem();
       burst(cx, cy, 16, '#ff9ada');
       camera.shake = Math.max(camera.shake, 0.35);
+      // A gem mends one heart, so a careful digger can trade reach for a mistake already made.
+      const mended = run.hearts < MAX_HEARTS;
+      if (mended) {
+        run.hearts = Math.min(MAX_HEARTS, run.hearts + GEM_HEAL);
+        run.mended += 1;
+        audio.heart();
+      }
+      const count = `${run.gems} of ${GEMS_TOTAL}`;
       if (run.gems >= GEMS_TOTAL) win();
-      else if (run.gems === GEMS_TOTAL - 1) say(`Sky gem!  ${run.gems} of ${GEMS_TOTAL}  - one to go`, 2.6);
-      else say(`Sky gem!  ${run.gems} of ${GEMS_TOTAL}`, 2.2);
+      else if (run.gems === GEMS_TOTAL - 1) {
+        audio.nearWin();
+        say(`Sky gem! ${count} \u2014 one to go`, 2.6);
+      } else {
+        say(mended ? `Sky gem! ${count} \u2014 heart mended` : `Sky gem! ${count}`, 2.4);
+      }
     } else {
       const drop = BLOCKS[id].drop;
       if (drop && drop !== AIR) run.carried[drop] = (run.carried[drop] ?? 0) + 1;
@@ -185,15 +207,37 @@ export function createGame(random, audio) {
     if (run.mode !== MODE_PLAY) return false;
     const id = HOTBAR[run.slot];
     if ((run.carried[id] ?? 0) <= 0) {
-      say(`No ${BLOCKS[id].name.toLowerCase()} left`, 1.4);
+      say(`No ${BLOCKS[id].name.toLowerCase()} left \u2014 mine some`, 1.4);
+      audio.deny();
       return false;
     }
     if (!player.reaches(cx, cy) || player.overlaps(cx, cy)) return false;
     if (!world.place(cx, cy, id)) return false;
     run.carried[id] -= 1;
     run.placed += 1;
-    audio.place();
+    audio.place(id);
     spawnDebris(cx, cy, id, 5);
+    return true;
+  }
+
+  /**
+   * The eyedropper: pick the block under the cursor into the hotbar. A digger can carry on with the
+   * wall it just cut without hunting through the slots, which is the point of a middle click.
+   */
+  function sampleAt(cx, cy) {
+    if (run.mode !== MODE_PLAY || !player.reaches(cx, cy)) return false;
+    const id = world.get(cx, cy);
+    const slot = HOTBAR.indexOf(id);
+    if (slot === -1) {
+      say(`${BLOCKS[id] ? BLOCKS[id].name : 'That'} is not in the hotbar`, 1.4);
+      audio.deny();
+      return false;
+    }
+    if (slot === run.slot) return false;
+    run.slot = slot;
+    run.sampleFlash = 1;
+    audio.pick();
+    say(`Picked ${BLOCKS[id].name.toLowerCase()}`, 1.1);
     return true;
   }
 
@@ -239,14 +283,14 @@ export function createGame(random, audio) {
         lose('Fell into the void');
         return;
       }
-      say('Fell into the void  -1 heart', 2.4);
+      say('Fell into the void \u2014 1 heart', 2.4);
       if (player.blocked(run.safe.x, run.safe.y)) Object.assign(run.safe, safeSpot());
       player.spawnAt(run.safe.x, run.safe.y);
       run.invuln = 2;
       follow(1);
       return;
     }
-    say('Spike crystal  -1 heart', 2.4);
+    say('Spike crystal \u2014 1 heart', 2.4);
     const away = player.body.x + PLAYER.width / 2 < world.width / 2 ? -1 : 1;
     player.body.vy = -tide.state.dir * 9.5;
     player.body.vx = away * 5;
@@ -268,7 +312,7 @@ export function createGame(random, audio) {
 
   function checkBounds() {
     const b = player.body;
-    if (b.y > world.height + 0.5 || b.y + PLAYER.height < -10) hurt('void');
+    if (b.y > world.height + 0.5 || b.y + PLAYER.height < -12) hurt('void');
   }
 
   let safeClock = 0;
@@ -287,6 +331,7 @@ export function createGame(random, audio) {
     run.time += dt;
     run.invuln = Math.max(0, run.invuln - dt);
     run.hurtFlash = Math.max(0, run.hurtFlash - dt * 1.6);
+    run.sampleFlash = Math.max(0, run.sampleFlash - dt * 3);
     if (run.messageTimer > 0) {
       run.messageTimer -= dt;
       if (run.messageTimer <= 0) run.message = '';
@@ -301,11 +346,8 @@ export function createGame(random, audio) {
       audio.flip(tide.state.dir);
       say(tide.state.dir < 0 ? 'THE TIDE TURNS \u2014 up you go!' : 'THE TIDE TURNS \u2014 down you fall!', 2.6);
     } else {
-      const sec = Math.ceil(tide.left());
-      if (sec <= 3 && sec > 0 && sec !== run.tickAt) {
-        run.tickAt = sec;
-        audio.tick();
-      }
+      // The clock's own beat ledger ticks the last seconds exactly once each.
+      for (const level of tide.takeBeats()) audio.tick(level);
     }
 
     const moved = world.settle(dt, tide.state.dir);
@@ -316,33 +358,41 @@ export function createGame(random, audio) {
     }
 
     const wasGround = player.body.onGround;
-    player.update(dt, controls.move, controls.jump, tide.state.dir);
+    const wasDiving = player.body.diving;
+    player.update(dt, controls.move, controls.jump, tide.state.dir, controls.dive);
+    // One breath of air when a dive starts, not a loop while it is held.
+    if (player.body.diving && !wasDiving) audio.dive();
     if (!wasGround && player.body.onGround && player.body.landed) {
-      // A puff of dust where the digger lands, whichever way the tide was pulling.
+      // A puff of dust where the digger lands, whichever way the tide was pulling, voiced by the
+      // surface it caught and how far it fell.
       const b = player.body;
       burst(b.x + PLAYER.width / 2, b.y + PLAYER.height / 2, 5, 'rgba(206,226,238,0.75)');
-      if (player.body.air > 0.5) camera.shake = Math.max(camera.shake, 0.16);
-      audio.step();
+      if (b.air > 0.5) camera.shake = Math.max(camera.shake, 0.14 + b.landForce * 0.18);
+      audio.land(b.standId, b.landForce);
     }
     if (touchedSpike()) hurt('spike');
     checkBounds();
     trackSafe(dt);
 
-    // Footfalls while walking on the ground.
+    // Footfalls while walking on the ground, voiced by the block under the boots.
     if (player.body.onGround && controls.move !== 0) {
       run.stepClock -= dt;
       if (run.stepClock <= 0) {
         run.stepClock = 0.34;
-        audio.step();
+        audio.step(player.body.standId);
       }
     } else {
       run.stepClock = 0;
     }
 
-    if (controls.slot >= 0) run.slot = controls.slot;
+    if (controls.slot >= 0 && controls.slot !== run.slot) {
+      run.slot = controls.slot;
+      audio.ui();
+    }
     run.digClock = Math.max(0, run.digClock - dt);
     run.placeClock = Math.max(0, run.placeClock - dt);
     const cell = cellAt(controls.mouse.x, controls.mouse.y);
+    if (controls.sample) sampleAt(cell.x, cell.y);
     if (controls.dig && run.digClock <= 0) {
       if (digAt(cell.x, cell.y)) run.digClock = DIG_DELAY;
     }
@@ -385,10 +435,10 @@ export function createGame(random, audio) {
     depth,
     digAt,
     placeAt,
+    sampleAt,
     spawnDebris,
     burst,
     say,
     blockName: (id) => (BLOCKS[id] ? BLOCKS[id].name : ''),
   };
 }
-

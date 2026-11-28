@@ -1,12 +1,22 @@
 // The digger: a small box that walks, jumps and falls through the block grid under whichever way the
 // tide pulls. Solid cells stop it on each axis in turn, so with the tide up it walks along the
 // underside of the sky island, and a jump always pushes it away from whatever it is standing on.
-import { COYOTE, PLAYER } from './config.js';
+//
+// Holding down dives with the tide: the fall quickens, which is the difference between riding a
+// ceiling slowly to mine it and reaching the quarry floor before the next turn. The dive is not a
+// separate mode, just a heavier pull and a little air drag, so it can be tapped out of at any time.
+import { COYOTE, DIVE, JUMP_CUT, PLAYER } from './config.js';
 
 export function createPlayer(world) {
-  const body = { x: 0, y: 0, vx: 0, vy: 0, onGround: false, facing: 1, walk: 0, landed: 0, air: 0 };
+  const body = {
+    x: 0, y: 0, vx: 0, vy: 0,
+    onGround: false, facing: 1, walk: 0, landed: 0, air: 0,
+    diving: false, standId: 0, landForce: 0,
+  };
   let coyote = 0;
   let jumpBuffer = 0;
+  let jumpHeld = false;
+  let diveHeld = false;
 
   /** Put the digger in the middle of column `cx`, standing on the first solid cell below. */
   function spawn(cx) {
@@ -17,8 +27,12 @@ export function createPlayer(world) {
     body.onGround = true;
     body.landed = 0;
     body.air = 0;
+    body.diving = false;
+    body.landForce = 0;
     coyote = 0;
     jumpBuffer = 0;
+    jumpHeld = false;
+    diveHeld = false;
   }
 
   /** Drop the digger at a body position it already had (a safe spot), clearing its momentum. */
@@ -30,7 +44,10 @@ export function createPlayer(world) {
     body.onGround = false;
     body.landed = 0;
     body.air = 0;
+    body.diving = false;
+    body.landForce = 0;
     coyote = 0;
+    jumpBuffer = 0;
   }
 
   /** Whether any cell overlapping this box is solid. */
@@ -45,14 +62,12 @@ export function createPlayer(world) {
 
   /**
    * Nudge the digger out of a block it has ended up inside (a fall it did not dig, or sand that fell
-   * onto it). It tries the side it was moving away from first, then the other, then the tide's
-   * opposite, so a body is never left stuck inside a wall.
+   * onto it). It tries lifting toward the tide's far side first, then the near side, then sideways,
+   * so a body is never left stuck inside a wall.
    */
   function unstick() {
-    const probes = [
-      body.x, body.x - 0.2, body.x + 0.2,
-    ];
-    for (let step = 1; step <= 14; step += 1) {
+    const probes = [body.x, body.x - 0.18, body.x + 0.18];
+    for (let step = 1; step <= 16; step += 1) {
       for (const px of probes) {
         if (!blocked(px, body.y)) { body.x = px; return; }
       }
@@ -63,45 +78,65 @@ export function createPlayer(world) {
 
   /**
    * Advance one step. `dir` is the tide's direction (+1 down, -1 up); `move` is -1, 0 or 1;
-   * `jump` is held. Returns whether the digger is standing on something.
+   * `jump` and `dive` are held. Returns whether the digger is standing on something.
    */
-  function update(dt, move, jump, dir) {
+  function update(dt, move, jump, dir, dive = false) {
     const wasX = body.x;
     const wasGround = body.onGround;
     body.vx = move * PLAYER.speed;
     if (move !== 0) body.facing = move;
 
     // A jump always pushes away from the surface under the digger's feet (the tide's opposite). The
-    // press is remembered for a moment, so a jump tapped just before landing still fires.
+    // press is remembered for a moment, so a jump tapped just before landing still fires; releasing
+    // it early cuts the rise short, for a hop rather than a leap.
     if (jump) jumpBuffer = 0.12;
     else jumpBuffer = Math.max(0, jumpBuffer - dt);
+    if (!jump && jumpHeld && body.vy * dir < 0) body.vy *= 1 - JUMP_CUT;
+    jumpHeld = jump;
     if (jumpBuffer > 0 && (body.onGround || coyote > 0)) {
       body.vy = -dir * PLAYER.jump;
       coyote = 0;
       jumpBuffer = 0;
       body.onGround = false;
     }
-    body.vy += dir * PLAYER.gravity * dt;
-    body.vy = Math.max(-PLAYER.maxFall, Math.min(PLAYER.maxFall, body.vy));
+
+    // The dive: pressing with the tide in mid-air pulls harder, and air drag keeps it from running
+    // away. It cannot fire while the digger stands on a surface, so it never fights a walk.
+    const diving = dive && !body.onGround;
+    body.diving = diving;
+    const gravity = PLAYER.gravity * (diving ? DIVE.factor : 1);
+    const cap = diving ? DIVE.maxFall : PLAYER.maxFall;
+    body.vy += dir * gravity * dt;
+    if (diving) body.vy -= dir * body.vy * DIVE.drag * dt;
+    body.vy = Math.max(-cap, Math.min(cap, body.vy));
+    diveHeld = dive;
 
     const nx = body.x + body.vx * dt;
     if (!blocked(nx, body.y)) body.x = nx;
     else body.vx = 0;
 
     const ny = body.y + body.vy * dt;
+    const fallSpeed = Math.abs(body.vy);
     body.onGround = false;
+    body.landForce = 0;
     if (!blocked(body.x, ny)) {
       body.y = ny;
     } else if (body.vy > 0) {
       // Falling: land on top of the cell that stopped us.
       body.y = Math.floor(ny + PLAYER.height) - PLAYER.height - 0.001;
       body.vy = 0;
-      if (dir > 0) body.onGround = true;
+      if (dir > 0) {
+        body.onGround = true;
+        body.landForce = Math.min(1, fallSpeed / PLAYER.maxFall);
+      }
     } else {
       // Rising: come to rest against the cell above, which is a floor only when the tide is up.
       body.y = Math.ceil(ny) + 0.001;
       body.vy = 0;
-      if (dir < 0) body.onGround = true;
+      if (dir < 0) {
+        body.onGround = true;
+        body.landForce = Math.min(1, fallSpeed / PLAYER.maxFall);
+      }
     }
 
     if (blocked(body.x, body.y)) unstick();
@@ -116,6 +151,8 @@ export function createPlayer(world) {
     }
 
     body.walk += Math.abs(body.x - wasX) * 6;
+    // Which block the boots are on, for the footfall and landing voices.
+    body.standId = world.get(Math.floor(body.x + PLAYER.width / 2), Math.floor(body.y + (dir > 0 ? PLAYER.height + 0.2 : -0.2)));
     return body.onGround;
   }
 
